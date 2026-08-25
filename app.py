@@ -61,19 +61,15 @@ def list_tasks():
         return jsonify({"error": "area is required"}), 400
 
     with SessionLocal() as session:
-        rows = session.execute(
-            select(Task).where(Task.area_id == area_id).order_by(Task.id)
-        ).scalars().all()
-
+        query = select(Task).where(Task.area_id == area_id)
         if tag:
-            matching = [t for t in rows if tag in (t.meta or {}).get("tags", [])]
-            count = sum(
-                len([x for x in (t.meta or {}).get("tags", []) if x == tag])
-                for t in rows
-            )
-        else:
-            matching = rows
-            count = len(rows)
+            # meta -> 'tags' @> '["<tag>"]', backed by ix_tasks_meta_tags_gin.
+            # Postgres does the filtering; a task with the tag repeated in its
+            # list still matches (and counts) once, since we count rows, not
+            # occurrences of the string inside the JSON array.
+            query = query.where(Task.meta["tags"].contains([tag]))
+        matching = session.execute(query.order_by(Task.id)).scalars().all()
+        count = len(matching)
 
         return jsonify({
             "count": count,

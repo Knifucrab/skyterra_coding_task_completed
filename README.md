@@ -154,18 +154,97 @@ with the sections below filled in.
 
 | Task | Hours | Notes |
 |---|---|---|
-| A |  |  |
+| A | 1 |  |
 | B |  |  |
 | C |  |  |
 | D (optional) |  |  |
 
 ### Task A — EXPLAIN ANALYZE, before and after
 
+The endpoint never pushed the tag filter into SQL — it fetched every task in
+the area and filtered in Python. So "before" is the query the app actually
+ran (`area_id` only), and "after" is the query it runs now (`area_id` + tag,
+via JSONB containment), each backed by a real end-to-end timing of
+`GET /api/tasks?area=1&tag=backend` against the seeded 250,000 rows.
+
+**Before** — no tag in SQL, no index on `area_id`. Postgres walks the primary
+key in `id` order and filters `area_id` row by row, returning all 62,626 rows
+in the area (the tag filter happens after this, in Python):
+
 ```
-(paste here)
+Index Scan using tasks_pkey on tasks  (cost=0.42..11815.38 rows=62942 width=118) (actual time=0.062..43.426 rows=62626 loops=1)
+   Filter: (area_id = 1)
+   Rows Removed by Filter: 187374
+Planning Time: 0.305 ms
+Execution Time: 45.184 ms
 ```
 
+End-to-end (curl, 3 runs): **1.67s / 1.87s / 1.69s**. The 45ms above is only
+the SQL — the rest is transferring and deserializing 62,626 full JSONB rows
+into Python objects, then filtering and re-summing them there.
+
+**After** — migration applied (`migrations/0001_add_task_lookup_indexes.sql`,
+also below), tag filter moved into the `WHERE` clause. The planner combines
+both new indexes with a `BitmapAnd` and returns only the 12,655 rows that
+actually match:
+
+```
+Sort  (cost=2518.59..2520.16 rows=629 width=118) (actual time=16.345..16.813 rows=12655 loops=1)
+   Sort Key: id
+   Sort Method: quicksort  Memory: 2247kB
+   ->  Bitmap Heap Scan on tasks  (cost=747.07..2489.35 rows=629 width=118) (actual time=5.336..14.187 rows=12655 loops=1)
+         Recheck Cond: (((meta -> 'tags'::text) @> '["backend"]'::jsonb) AND (area_id = 1))
+         Heap Blocks: exact=4399
+         ->  BitmapAnd  (cost=747.07..747.07 rows=629 width=0) (actual time=4.875..4.875 rows=0 loops=1)
+               ->  Bitmap Index Scan on ix_tasks_meta_tags_gin  (cost=0.00..54.02 rows=2500 width=0) (actual time=3.059..3.059 rows=49754 loops=1)
+                     Index Cond: ((meta -> 'tags'::text) @> '["backend"]'::jsonb)
+               ->  Bitmap Index Scan on ix_tasks_area_id  (cost=0.00..692.49 rows=62942 width=0) (actual time=1.704..1.704 rows=62626 loops=1)
+                     Index Cond: (area_id = 1)
+Planning Time: 0.516 ms
+Execution Time: 17.271 ms
+```
+
+End-to-end (curl, 3 runs): **0.63s / 0.59s / 0.59s**. SQL time: 45ms → 17ms.
+Endpoint time: ~1.7-1.9s → ~0.6s — the remaining ~0.6s is now genuinely spent
+serializing the 12,655 rows that match, not discarding 50,000 that don't.
+
+**Migration** (`migrations/0001_add_task_lookup_indexes.sql`) — `area_id` is
+a foreign key, and Postgres does not index foreign keys by itself, so every
+call to this endpoint was a full scan of the area regardless of the tag. The
+second index is a GIN index over just the `tags` expression (not the whole
+`meta` column) since that's the only JSONB path this endpoint reads, backing
+the `meta -> 'tags' @> '[...]'` containment check the fixed query now uses.
+It's also declared in `models.py` via SQLAlchemy `Index(...)`, so a fresh
+checkout gets both automatically through `create_all()` — this `.sql` file
+is for applying them to a database that already exists, like the one you
+seed before reading this, since `create_all()` only emits DDL for tables it
+doesn't find yet and won't retrofit an index onto `tasks` once it exists.
+
+```sql
+CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_tasks_area_id
+    ON tasks (area_id);
+
+CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_tasks_meta_tags_gin
+    ON tasks USING GIN ((meta -> 'tags'));
+```
+
+`CONCURRENTLY` so the build doesn't hold a write lock on `tasks`; it can't
+run inside a transaction block, which is fine for a plain `psql -f`.
+
 ### Task A — what I chose not to do
+
+I didn't install Alembic just for this one index — a raw, versioned `.sql`
+migration plus the matching `Index(...)` in `models.py` covers a fresh
+checkout and an existing database without adding a migration framework the
+rest of the app doesn't have yet. I also left the endpoint unpaginated: it
+now returns only the rows that match instead of the whole area, which is the
+actual fix, but a tag common enough to match tens of thousands of rows would
+still be slow to serialize — that's a separate, bigger change (pagination
+touches the response shape and the frontend) and out of scope for a
+targeted performance fix. And I used the default GIN operator class instead
+of `jsonb_path_ops`: the latter would make the index somewhat smaller, but
+only supports `@>`, and the default keeps the index usable if a future query
+needs `?`/key-existence lookups on `tags` too.
 
 ### Task B — what the patch actually does
 

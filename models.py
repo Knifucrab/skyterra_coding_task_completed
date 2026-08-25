@@ -7,7 +7,7 @@ SkyTerra schema closely enough that the exercises transfer.
 
 import os
 
-from sqlalchemy import ForeignKey, String, Boolean, create_engine
+from sqlalchemy import ForeignKey, Index, String, Boolean, create_engine
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
@@ -39,6 +39,17 @@ class Task(Base):
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="open")
     # Per-task attributes. `tags` is a list of strings; other keys vary.
     meta: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+
+
+# area_id is a foreign key, but Postgres does not index foreign keys
+# automatically -- only primary keys. GET /api/tasks filters on it every call.
+Index("ix_tasks_area_id", Task.area_id)
+
+# Backs the `meta -> 'tags' @> ...` containment check GET /api/tasks uses to
+# filter by tag inside Postgres instead of in Python. GIN over the `tags`
+# expression only (not the whole `meta` column), since that is the only path
+# queried.
+Index("ix_tasks_meta_tags_gin", Task.meta["tags"], postgresql_using="gin")
 
 
 engine = create_engine(DATABASE_URL, future=True)

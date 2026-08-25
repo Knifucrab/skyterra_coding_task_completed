@@ -61,6 +61,29 @@ def test_an_area_that_does_not_exist_is_rejected(client):
     assert response.status_code == 400
 
 
+def test_tag_count_matches_number_of_tasks_returned_when_tag_is_repeated(
+    client, area_ids
+):
+    """A task carrying the same tag twice should still count once.
+
+    ~4% of seeded rows do this (tags arrive from more than one source
+    upstream, unde-duplicated). Before the fix, `count` summed occurrences of
+    the tag string instead of counting matching tasks, so it disagreed with
+    `len(tasks)` whenever a task had a duplicate.
+    """
+    client.post("/api/tasks", json={
+        "title": "Tagged twice",
+        "area_id": area_ids["platform"],
+        "meta": {"tags": ["backend", "backend"]},
+    })
+
+    body = client.get(
+        f"/api/tasks?area={area_ids['platform']}&tag=backend"
+    ).get_json()
+
+    assert body["count"] == len(body["tasks"])
+
+
 def test_meta_round_trips(client, area_ids):
     response = client.post("/api/tasks", json={
         "title": "With meta",
