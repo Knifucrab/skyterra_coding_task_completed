@@ -155,8 +155,8 @@ with the sections below filled in.
 | Task | Hours | Notes |
 |---|---|---|
 | A | 1 |  |
-| B |  |  |
-| C |  |  |
+| B | 0.8 |  |
+| C | 0.6 |  |
 | D (optional) |  |  |
 
 ### Task A — EXPLAIN ANALYZE, before and after
@@ -312,7 +312,86 @@ Claude did most of the coding work, but I reviewed the reasoning, checked the ch
 
 ### Task C — prompt, acceptance check, and my three questions
 
-### Task C — prompt, acceptance check, and my three questions
+**Decision:** remove the "Status" sort option entirely, everywhere it's
+implemented. Within a column every card already shares that column's status
+by definition, so "sort by status" can never reorder anything — this isn't a
+feature with a broken implementation, it's a control that cannot do
+anything useful given how the board is already structured. Redefining what
+it sorts would be solving a different problem nobody asked for; leaving it
+in just keeps a control that visibly does nothing, which is worse than not
+having it.
+
+**The prompt:**
+
+```
+Ticket (verbatim): Agent Tracker — Make Kanban "Sort: Status" meaningful.
+The Kanban toolbar offers Sort: Status, but the board is already split into
+fixed workflow-status columns. Sorting by status therefore does not visibly
+change card order: every card in a column already shares that status.
+
+Decision: remove the "Status" sort option entirely, everywhere it's
+implemented — the toolbar UI, and the backend too if it accepts/validates a
+sort parameter for it. Reasoning: every card in a column already shares
+that column's status, so this option can never reorder anything; it's not
+broken, it's structurally incapable of doing anything. I'm not asking you
+to redefine what it sorts — that's a different, bigger decision I'm not
+making here.
+
+Before touching anything: find every place "Status" appears as a sort
+option and report back what you find. I have not confirmed the current file
+layout — my best guess is something like a KanbanToolbar component on the
+frontend, but treat that as an example of what it might look like, not a
+fact, and tell me if it's wrong. Also check whether the frontend passes a
+sort value the backend actually reads/validates, or whether sorting is
+purely client-side.
+
+Scope:
+- Remove "Status" from the sort dropdown/list. Whatever option is currently
+  next after it becomes the new default — tell me explicitly which one that
+  ends up being, don't leave me to infer it from the diff.
+- If the backend accepts a sort=status (or equivalent) parameter, handle it
+  the same way this codebase already handles an unrecognized or removed
+  parameter elsewhere — match the existing convention (reject vs. silently
+  ignore), don't invent a new error-handling pattern for this one case.
+- Don't touch the other sort options, don't refactor the toolbar beyond
+  what this requires, and don't introduce a test framework or build step
+  the frontend doesn't already have.
+
+Proof: for the backend, add a test in whichever suite already exists,
+proving sort=status no longer changes anything (or is rejected — depends on
+what you find above). For the frontend, don't assume there's an automated
+test harness for it — give me exact manual steps to verify instead (what to
+open, what to click, what I should see before and after).
+
+Before you report done: tell me explicitly which existing tests you
+re-read, not just ran, to confirm they still cover what they did before
+your change.
+```
+
+**Acceptance check:** I wouldn't take the agent's "done" report at face
+value. I'd read the proof it generated — the tests it added and the manual
+steps it gave me for the frontend — run the tests it points me to myself,
+and, since this ticket touches UI, verify visually in the browser rather
+than trust a description of what changed.
+
+**Three questions I'd want answered, and what I'd assume if nobody does:**
+
+1. Is showing the board grouped by status, with no sort doing anything
+   inside a column, actually intentional design — or is the column grouping
+   itself up for debate too? *Assumption:* yes, intentional — the whole
+   board is already built around fixed status columns, so I'd treat that
+   grouping as a settled decision and scope this ticket to the sort control
+   alone, not the board's structure.
+2. Besides removing it, do they want "Status" replaced with a different,
+   currently-missing sort option? *Assumption:* no — adding a new sort
+   criterion is a separate product decision (which field, which direction)
+   that nobody asked for here, so I'd keep this ticket to removal only.
+3. As the one deciding this, should the toolbar end up with more sort
+   options or fewer — would a non-technical user actually use more of them,
+   or would it just add UX complexity? *Assumption:* fewer — this ticket is
+   about removing an option that does nothing, not adding new ones, so I'd
+   default to the smaller, safer change rather than use this as a chance to
+   expand the menu.
 
 ### Task D — why I fixed it where I did
 
