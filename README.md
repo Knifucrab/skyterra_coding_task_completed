@@ -248,9 +248,69 @@ needs `?`/key-existence lookups on `tags` too.
 
 ### Task B — what the patch actually does
 
+**What it claims:** fixes tasks landing in the wrong area, because the
+frontend posts the selected area as `areaId` while the backend read
+`payload.get("area_id")` — always `None` from the UI, so it fell through to
+`_last_used_area_id()` (the most recently used area). That diagnosis is
+correct, and accepting both field spellings does fix it.
+
+**What it actually does, beyond that:** the original guard was
+`if area is None or area.archived: return ... 400`. The patch rewrites it to
+`if area is None: return ... 400` — the `or area.archived` half is gone. An
+`area_id` that names a real but archived area (`Legacy import` in the seed
+data) now passes straight through and creates the task, where it used to be
+rejected. It's not that the agent set out to change that check; it rewrote
+the whole condition to add the `areaId` lookup and dropped a clause on the
+way that had nothing to do with the ticket. Confirmed live: with the patch
+applied, `POST /api/tasks {"area_id": 5}` (the archived area's id in the
+seeded DB) returns `201`; with my fix, `400`. Neither of the 9 original
+tests posts to an archived area, only to one that doesn't exist at all
+(`test_an_area_that_does_not_exist_is_rejected`), which is a different
+branch of the same `if` — so the suite staying green proves nothing about
+this path.
+
+**Why the fix belongs where I put it:** same function, same `if`, restoring
+the exact clause the patch dropped — this is a guard the endpoint already
+enforced and the ticket never asked to change, so the fix is "put the
+behavior back," not a redesign. I kept the field-name lookup the patch added
+(`payload.get("area_id", payload.get("areaId"))`, that part was correct and
+is the real fix for the ticket) but left out its `int(area_id)` coercion:
+nothing in the ticket calls for accepting stringly-typed ids, no test covers
+it, and it introduces its own edge case (a `TypeError` if `area_id` and the
+fallback are both `None`) that isn't worth taking on unrelated to what was
+asked.
+
 ### Task B — the prompt I would have given the agent
 
+```
+Ticket: When a task is added, it lands under the existing area instead of the area selected by the user.
+
+Please investigate and fix this issue in the existing codebase.
+
+Start by checking create_task in app.py and the relevant code in static/app.js to see how the selected area is sent by the frontend and read by the backend. Also check the Area model and the existing tests before making changes.
+
+Before editing, explain what create_task currently does and what validations/guards it has. The fix should be as small as possible and should only address the cause of this ticket. Do not add unrelated changes such as type coercion, new fallbacks, or refactoring.
+
+Add a regression test showing that a task created with the field used by the UI is assigned to the selected area. Also add a test for an archived area to make sure the existing archived-area behavior is not accidentally changed.
+
+Run the new test against the current implementation first and make sure it fails for the expected reason. Then implement the fix and run the full test suite.
+
+In the final report, explain the root cause, what you changed, what behavior you intentionally preserved, and how you verified the fix.
+```
+
 ### Task B — my own AI use on this task
+
+I used Claude Code throughout this task as a coding assistant. I asked it to analyze the patch, reproduce the bug, write the regression test, and implement the fix.
+
+I reviewed each step and the changes it proposed instead of simply accepting the result. For example, I checked the diff myself and confirmed that `area.archived` was being dropped, and I also reproduced the issue with a request to the running application before relying on the tests.
+
+For the regression test, I had Claude run it against the original patch first and confirmed that it failed as expected (`assert 201 == 400`). After the fix, I ran the full test suite and also re-ran the same reproduction to verify the behavior independently.
+
+I also questioned changes that were outside the scope of the ticket, such as the `int()` coercion, and made sure they were not included in the final fix.
+
+Claude did most of the coding work, but I reviewed the reasoning, checked the changes against the existing code, and verified the behavior myself rather than treating a passing test suite as proof that the solution was correct.
+
+### Task C — prompt, acceptance check, and my three questions
 
 ### Task C — prompt, acceptance check, and my three questions
 

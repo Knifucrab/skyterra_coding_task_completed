@@ -61,6 +61,19 @@ def test_an_area_that_does_not_exist_is_rejected(client):
     assert response.status_code == 400
 
 
+def test_a_task_is_not_created_in_an_archived_area(client, area_ids):
+    """`legacy` exists (unlike test_an_area_that_does_not_exist_is_rejected's
+    999_999) but is archived. create_task's guard used to read
+    `area is None or area.archived`; agent_patch.diff rewrote it to just
+    `area is None`, so an archived-but-real area now passes silently.
+    """
+    response = client.post("/api/tasks", json={
+        "title": "Should not land in a closed area",
+        "area_id": area_ids["legacy"],
+    })
+    assert response.status_code == 400
+
+
 def test_tag_count_matches_number_of_tasks_returned_when_tag_is_repeated(
     client, area_ids
 ):

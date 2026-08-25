@@ -95,7 +95,12 @@ def create_task():
         return jsonify({"error": "title is required"}), 400
 
     with SessionLocal() as session:
-        area_id = payload.get("area_id") or _last_used_area_id(session)
+        # The client posts the selected area as `areaId`; accept both
+        # spellings so the browser's choice is used instead of always
+        # falling through to the last-used-area fallback below.
+        area_id = payload.get("area_id", payload.get("areaId"))
+        if area_id is None:
+            area_id = _last_used_area_id(session)
         area = session.get(Area, area_id)
         if area is None or area.archived:
             return jsonify({"error": "unknown area"}), 400
