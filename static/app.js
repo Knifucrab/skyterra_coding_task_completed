@@ -11,6 +11,10 @@
     count: 0
   };
 
+  // DOM rows already built, keyed by task id. An unchanged task's <select>
+  // is never destroyed, which is what lets an open dropdown survive a poll.
+  var rows = {};
+
   function el(id) { return document.getElementById(id); }
 
   function loadAreas() {
@@ -45,33 +49,56 @@
       });
   }
 
+  function buildRow(task) {
+    var row = document.createElement('div');
+    row.className = 'task';
+
+    var title = document.createElement('span');
+    title.className = 'task-title';
+    row.appendChild(title);
+
+    var status = document.createElement('select');
+    status.className = 'task-status';
+    ['open', 'in_progress', 'done'].forEach(function (value) {
+      var option = document.createElement('option');
+      option.value = value;
+      option.textContent = value;
+      status.appendChild(option);
+    });
+    row.appendChild(status);
+
+    return { row: row, title: title, status: status };
+  }
+
   function renderTasks() {
     var list = el('task-list');
-    // Rebuild the whole list every time. Simple, and it is what the real one
-    // does too.
-    list.innerHTML = '';
+    var seen = {};
 
     state.tasks.forEach(function (task) {
-      var row = document.createElement('div');
-      row.className = 'task';
+      var entry = rows[task.id];
+      if (!entry) {
+        entry = rows[task.id] = buildRow(task);
+        list.appendChild(entry.row);
+      }
 
-      var title = document.createElement('span');
-      title.className = 'task-title';
-      title.textContent = task.title;
-      row.appendChild(title);
+      // Touch a field only when its value actually changed. A task with
+      // nothing new this poll keeps the exact DOM node it already had,
+      // including its <select>, open or not.
+      if (entry.title.textContent !== task.title) {
+        entry.title.textContent = task.title;
+      }
+      if (entry.status.value !== task.status) {
+        entry.status.value = task.status;
+      }
 
-      var status = document.createElement('select');
-      status.className = 'task-status';
-      ['open', 'in_progress', 'done'].forEach(function (value) {
-        var option = document.createElement('option');
-        option.value = value;
-        option.textContent = value;
-        if (value === task.status) { option.selected = true; }
-        status.appendChild(option);
-      });
-      row.appendChild(status);
+      seen[task.id] = true;
+    });
 
-      list.appendChild(row);
+    Object.keys(rows).forEach(function (id) {
+      if (!seen[id]) {
+        list.removeChild(rows[id].row);
+        delete rows[id];
+      }
     });
 
     el('task-count').textContent = state.count + ' matching';

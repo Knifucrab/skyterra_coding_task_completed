@@ -157,7 +157,7 @@ with the sections below filled in.
 | A | 1 |  |
 | B | 0.8 |  |
 | C | 0.6 |  |
-| D (optional) |  |  |
+| D (optional) | 0.4 | Left 5 tasks tagged `uitest` in area 1 (Platform) for manual testing — the local DB has the 250k rows seeded for Task A, which made the UI too sluggish to test the dropdown by hand otherwise. |
 
 ### Task A — EXPLAIN ANALYZE, before and after
 
@@ -394,6 +394,16 @@ than trust a description of what changed.
    expand the menu.
 
 ### Task D — why I fixed it where I did
+
+I put the fix inside `renderTasks()` because it's the only function that
+already has, for each task, both the new data from the server and the
+current DOM state — it's the natural place to decide, per task, whether an
+existing node can be left alone. Keeping that decision anywhere else (the
+poll interval, or `loadTasks()`) would mean either guessing whether a
+`<select>` is currently open, which the browser doesn't expose, or comparing
+the whole list at once and re-rendering everything on any change. Diffing
+per task id inside `renderTasks()` keeps the right granularity without
+adding a new mechanism to the file.
 
 ### Anything that got in your way
 
